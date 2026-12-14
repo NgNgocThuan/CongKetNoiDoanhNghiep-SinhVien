@@ -29,7 +29,8 @@ def pending(db, make_user, capacity='AUTHORIZED_RECRUITER'):
     row = CompanyVerification(company_id=c.id, company_name=c.name, tax_code=c.tax_code,
         legal_representative='Director', business_address='Address', license_file_id=license.id,
         authority_data=dict(applicant_name='Recruiter', applicant_email=user.email,
-                            applicant_capacity=capacity, authority_file_id=authority.id))
+                            applicant_capacity=capacity, authority_file_id=authority.id,
+                            bank_verification_status='VERIFIED'))
     db.add(row)
     db.commit()
     return user, c, row
@@ -105,3 +106,18 @@ def test_submit_new_files_and_pending_account_can_follow_status(client, db, make
     row = db.scalar(select(CompanyVerification).where(CompanyVerification.company_id==c.id))
     assert row.authority_data['applicant_email'] == u.email
     assert client.post('/api/v1/company/verification/submit-legal-docs', headers=headers, data=data, files=files).status_code == 409
+
+
+def test_approve_requires_mandatory_bank_verification(client, db, make_user, auth_headers):
+    _, _, row = pending(db, make_user)
+    admin = make_user(UserRole.ADMIN)
+    url = f'/api/v1/admin/verifications/{row.id}/review'
+    valid = dict(status='VERIFIED', legal_identity_checked=True, representative_authority_checked=True,
+                 verification_method='INDEPENDENT_CALLBACK', independent_source='Official directory',
+                 confirmation_reference='Confirmed 14/12')
+    row.authority_data = {**row.authority_data, 'bank_verification_status': 'PENDING'}
+    db.commit()
+    assert client.post(url, headers=auth_headers(admin), json=valid).status_code == 400
+    row.authority_data = {**row.authority_data, 'bank_verification_status': 'NAME_MISMATCH'}
+    db.commit()
+    assert client.post(url, headers=auth_headers(admin), json=valid).status_code == 400

@@ -136,11 +136,11 @@ function VerificationForm({ status, refresh, token }: { token?: string; status: 
     {(verified || pending) && (
       <section className="fl-verification-summary" style={{ marginTop: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <h3 style={{ margin: 0 }}>Bước 3: Chuyển khoản xác thực 2.000đ qua payOS</h3>
+          <h3 style={{ margin: 0 }}>Bước 3 (Bắt buộc): Chuyển khoản xác thực 2.000đ qua payOS</h3>
           <Badge value={status.bank_verification_status || 'PENDING'} />
         </div>
         <p style={{ marginTop: 8 }}>
-          Chuyển khoản mặc định <strong>2.000đ</strong> từ <strong>tài khoản ngân hàng đứng tên công ty</strong> ({status.company_name || 'doanh nghiệp'}) vào payOS của hệ thống để đối chiếu tên chủ tài khoản.
+          <strong>Bắt buộc</strong> chuyển khoản <strong>2.000đ</strong> từ <strong>tài khoản ngân hàng đứng tên công ty</strong> ({status.company_name || 'doanh nghiệp'}) vào payOS của hệ thống trước khi Admin phê duyệt kích hoạt tài khoản.
         </p>
 
         {status.bank_verification_note && (

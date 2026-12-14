@@ -543,6 +543,11 @@ def review_verification(
             raise BadRequestError('Cần chọn phương thức, nguồn đối chiếu độc lập và thông tin xác nhận.')
         if details.get('applicant_capacity') == 'AUTHORIZED_RECRUITER' and payload.verification_method == 'IDENTITY_MATCH':
             raise BadRequestError('Nhân viên cần xác nhận quyền tuyển dụng từ doanh nghiệp; xác minh danh tính cá nhân chưa đủ.')
+        bank_status = details.get('bank_verification_status')
+        if bank_status == 'NAME_MISMATCH':
+            raise BadRequestError('Giao dịch 2.000đ không khớp tên pháp nhân công ty (NAME_MISMATCH). Doanh nghiệp cần chuyển lại từ tài khoản ngân hàng công ty.')
+        if bank_status not in ('VERIFIED', 'NEEDS_REVIEW'):
+            raise BadRequestError('Doanh nghiệp bắt buộc phải hoàn tất chuyển khoản xác thực 2.000đ qua payOS trước khi được phê duyệt.')
         checked_file(db, details['authority_file_id'], company.user_id, category='AUTHORIZATION')
         verif.authority_data = {**details, 'verification_method': payload.verification_method,
             'independent_source': payload.independent_source.strip(),
