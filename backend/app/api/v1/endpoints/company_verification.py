@@ -61,6 +61,14 @@ class CompanyVerificationStatusRead(BaseModel):
     license_file_id: Optional[int] = None
     rejection_reason: Optional[str] = None
     reviewed_at: Optional[datetime] = None
+    bank_verification_status: Optional[str] = None
+    bank_order_code: Optional[str] = None
+    bank_checkout_url: Optional[str] = None
+    bank_qr_payload: Optional[str] = None
+    bank_counter_account_name: Optional[str] = None
+    bank_counter_account_number: Optional[str] = None
+    bank_verified_at: Optional[str] = None
+    bank_verification_note: Optional[str] = None
 
 
 class AdminReviewRequest(BaseModel):
@@ -240,8 +248,9 @@ def get_verification_status(
             verification_status=CompanyVerificationStatus.VERIFIED if company.business_status == BusinessStatus.VERIFIED else CompanyVerificationStatus.PENDING,
         )
 
+    details = verif.authority_data or {}
     return CompanyVerificationStatusRead(
-        authority_data={k: v for k, v in (verif.authority_data or {}).items() if k in ('applicant_name', 'applicant_position', 'applicant_phone', 'applicant_capacity')},
+        authority_data={k: v for k, v in details.items() if k in ('applicant_name', 'applicant_position', 'applicant_phone', 'applicant_capacity')},
         company_id=verif.company_id,
         company_name=verif.company_name,
         tax_code=verif.tax_code,
@@ -252,7 +261,207 @@ def get_verification_status(
         license_file_id=verif.license_file_id,
         rejection_reason=verif.rejection_reason,
         reviewed_at=verif.reviewed_at,
+        bank_verification_status=details.get('bank_verification_status'),
+        bank_order_code=str(details['bank_order_code']) if details.get('bank_order_code') else None,
+        bank_checkout_url=details.get('bank_checkout_url'),
+        bank_qr_payload=details.get('bank_qr_payload'),
+        bank_counter_account_name=details.get('bank_counter_account_name'),
+        bank_counter_account_number=details.get('bank_counter_account_number'),
+        bank_verified_at=details.get('bank_verified_at'),
+        bank_verification_note=details.get('bank_verification_note'),
     )
+
+
+def _normalize_legal_name(value: str) -> str:
+    """Chuẩn hóa tên pháp nhân tiếng Việt để đối chiếu với tên tài khoản ngân hàng."""
+    import re
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", value or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace("Đ", "D").replace("đ", "d").upper()
+    text = re.sub(r"[^A-Z0-9\s]", " ", text)
+    tokens = []
+    aliases = {
+        "CTY": "CONG TY",
+        "CP": "CO PHAN",
+        "TNHH": "TRACH NHIEM HUU HAN",
+        "DNTN": "DOANH NGHIEP TU NHAN",
+        "MTV": "MOT THANH VIEN",
+        "TM": "THUONG MAI",
+        "DV": "DICH VU",
+        "CN": "CONG NGHE",
+        "TT": "TRUYEN THONG",
+    }
+    for tok in text.split():
+        tokens.append(aliases.get(tok, tok))
+    return " ".join(" ".join(tokens).split())
+
+
+def _company_name_matches(expected_name: str, counter_name: str) -> bool:
+    """Đối chiếu tên chủ tài khoản gửi tiền với tên pháp nhân công ty (chặn tên cá nhân)."""
+    norm_expected = _normalize_legal_name(expected_name)
+    norm_counter = _normalize_legal_name(counter_name)
+    legal_markers = ("CONG TY", "TRACH NHIEM HUU HAN", "CO PHAN", "DOANH NGHIEP")
+    if not any(m in norm_expected for m in legal_markers) or not any(m in norm_counter for m in legal_markers):
+        return False
+    if norm_expected == norm_counter or norm_expected in norm_counter or norm_counter in norm_expected:
+        return True
+    stop = {"CONG", "TY", "TRACH", "NHIEM", "HUU", "HAN", "CO", "PHAN", "DOANH", "NGHIEP", "TU", "NHAN", "VIET", "NAM"}
+    exp_core = {t for t in norm_expected.split() if t not in stop}
+    cnt_core = {t for t in norm_counter.split() if t not in stop}
+    if not exp_core or not cnt_core:
+        return False
+    overlap = len(exp_core & cnt_core) / max(len(exp_core), len(cnt_core))
+    return overlap >= 0.75
+
+
+@router.post("/company/verification/bank-payment-order")
+def create_bank_verification_order(company: CurrentCompany, db: DbSession):
+    """Bước 3: Tạo mã QR chuyển khoản 2.000đ qua payOS để xác thực tài khoản ngân hàng công ty."""
+    import secrets
+    import time
+    from app.services.payos_gateway import PayOSGateway
+
+    verif = db.scalar(
+        select(CompanyVerification).where(CompanyVerification.company_id == company.id).with_for_update()
+    )
+    if not company.user.email_verified_at:
+        raise BadRequestError("Vui lòng xác thực Email OTP ở bước 1 trước.")
+    if not verif or not verif.license_file_id:
+        raise BadRequestError("Vui lòng nộp hồ sơ pháp nhân và GPKD ở bước 2 trước.")
+
+    details = dict(verif.authority_data or {})
+    if details.get("bank_verification_status") == "VERIFIED":
+        return {
+            "bank_verification_status": "VERIFIED",
+            "bank_order_code": str(details.get("bank_order_code") or ""),
+            "bank_checkout_url": details.get("bank_checkout_url"),
+            "bank_qr_payload": details.get("bank_qr_payload"),
+            "bank_counter_account_name": details.get("bank_counter_account_name"),
+            "bank_verification_note": details.get("bank_verification_note"),
+        }
+
+    if details.get("bank_verification_status") == "PENDING" and details.get("bank_order_code"):
+        return {
+            "bank_verification_status": "PENDING",
+            "bank_order_code": str(details["bank_order_code"]),
+            "bank_checkout_url": details.get("bank_checkout_url"),
+            "bank_qr_payload": details.get("bank_qr_payload"),
+            "bank_verification_note": "Vui lòng chuyển khoản 2.000đ từ tài khoản ngân hàng đứng tên công ty.",
+        }
+
+    order_code = 100000000000000 + secrets.randbelow(899999999999999)
+    expires_ts = int(time.time()) + 900
+    gateway = PayOSGateway()
+    data = gateway.create_order(code=order_code, amount=2000, expires=expires_ts)
+
+    details["bank_verification_status"] = "PENDING"
+    details["bank_order_code"] = str(data.get("orderCode") or order_code)
+    details["bank_checkout_url"] = data.get("checkoutUrl")
+    details["bank_qr_payload"] = data.get("qrCode")
+    details["bank_verification_note"] = "Vui lòng chuyển khoản 2.000đ từ tài khoản ngân hàng đứng tên công ty."
+    verif.authority_data = details
+    db.commit()
+
+    return {
+        "bank_verification_status": "PENDING",
+        "bank_order_code": details["bank_order_code"],
+        "bank_checkout_url": details["bank_checkout_url"],
+        "bank_qr_payload": details["bank_qr_payload"],
+        "bank_verification_note": details["bank_verification_note"],
+    }
+
+
+@router.post("/company/verification/check-bank-payment")
+def check_bank_verification_order(company: CurrentCompany, db: DbSession):
+    """Kiểm tra giao dịch chuyển khoản 2.000đ trực tiếp qua API payOS và đối chiếu tên tài khoản nguồn."""
+    from app.services.freelancer_domain import audit
+    from app.services.payos_gateway import PayOSGateway
+
+    verif = db.scalar(
+        select(CompanyVerification).where(CompanyVerification.company_id == company.id).with_for_update()
+    )
+    if not verif:
+        raise NotFoundError("Chưa có hồ sơ xác minh doanh nghiệp.")
+    details = dict(verif.authority_data or {})
+    order_code = details.get("bank_order_code")
+    if not order_code:
+        raise BadRequestError("Chưa tạo mã QR chuyển khoản 2.000đ.")
+
+    if details.get("bank_verification_status") == "VERIFIED":
+        return {
+            "bank_verification_status": "VERIFIED",
+            "bank_counter_account_name": details.get("bank_counter_account_name"),
+            "bank_counter_account_number": details.get("bank_counter_account_number"),
+            "bank_verified_at": details.get("bank_verified_at"),
+            "bank_verification_note": details.get("bank_verification_note"),
+        }
+
+    gateway = PayOSGateway()
+    data = gateway.get_order(int(order_code))
+    status = str(data.get("status") or "").upper()
+    txs = data.get("transactions") or []
+
+    if status in ("CANCELLED", "EXPIRED"):
+        details["bank_verification_status"] = status
+        details["bank_order_code"] = None
+        details["bank_checkout_url"] = None
+        details["bank_qr_payload"] = None
+        details["bank_verification_note"] = "Mã QR đã hết hạn hoặc bị hủy. Vui lòng tạo lại mã mới."
+        verif.authority_data = details
+        db.commit()
+        return {"bank_verification_status": status, "bank_verification_note": details["bank_verification_note"]}
+
+    if status != "PAID" and not txs:
+        return {
+            "bank_verification_status": "PENDING",
+            "bank_verification_note": "Chưa ghi nhận tiền vào trên payOS. Nếu bạn vừa chuyển khoản, vui lòng bấm kiểm tra lại sau vài giây.",
+        }
+
+    tx = txs[0] if txs else {}
+    counter_name = (tx.get("counterAccountName") or "").strip()
+    counter_number = (tx.get("counterAccountNumber") or "").strip()
+    details["bank_counter_account_name"] = counter_name or None
+    details["bank_counter_account_number"] = counter_number or None
+
+    expected_name = verif.company_name or company.name or ""
+    if not counter_name:
+        details["bank_verification_status"] = "NEEDS_REVIEW"
+        details["bank_verification_note"] = "Đã nhận 2.000đ nhưng ngân hàng nguồn không truyền tên chủ tài khoản. Admin sẽ đối chiếu thêm."
+    elif _company_name_matches(expected_name, counter_name):
+        details["bank_verification_status"] = "VERIFIED"
+        details["bank_verified_at"] = utcnow().isoformat()
+        details["bank_verification_note"] = f"Đã xác thực chuyển khoản 2.000đ từ tài khoản doanh nghiệp: {counter_name}."
+    else:
+        details["bank_verification_status"] = "NAME_MISMATCH"
+        details["bank_verification_note"] = (
+            f"Đã nhận 2.000đ nhưng tên tài khoản gửi ({counter_name}) không khớp tên pháp nhân ({expected_name}). "
+            "Vui lòng tạo lại hoặc chuyển từ tài khoản ngân hàng công ty."
+        )
+
+    verif.authority_data = details
+    audit(
+        db,
+        company.user_id,
+        "company_verification.bank_checked",
+        "company_verifications",
+        verif.id,
+        after={
+            "bank_verification_status": details["bank_verification_status"],
+            "counter_name": counter_name,
+            "order_code": str(order_code),
+        },
+    )
+    db.commit()
+
+    return {
+        "bank_verification_status": details["bank_verification_status"],
+        "bank_counter_account_name": details.get("bank_counter_account_name"),
+        "bank_counter_account_number": details.get("bank_counter_account_number"),
+        "bank_verified_at": details.get("bank_verified_at"),
+        "bank_verification_note": details.get("bank_verification_note"),
+    }
 
 
 # ---------------- Endpoints: Admin ----------------

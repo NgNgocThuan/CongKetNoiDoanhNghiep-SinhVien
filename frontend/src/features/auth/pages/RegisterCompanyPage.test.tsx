@@ -85,11 +85,12 @@ describe('RegisterCompanyPage', () => {
       })
     })
 
-    // Xác nhận hiển thị màn hình Chờ nhà trường phê duyệt (PENDING_APPROVAL)
+    // Xác nhận hiển thị màn hình hướng dẫn hoàn thiện xác minh (PENDING_APPROVAL)
     await waitFor(() => {
-      expect(screen.getByText('Hồ sơ đang chờ Nhà trường phê duyệt')).toBeInTheDocument()
+      expect(screen.getByText('Đã tạo tài khoản — Tiếp tục xác minh hồ sơ')).toBeInTheDocument()
       expect(screen.getByText('PENDING_APPROVAL')).toBeInTheDocument()
       expect(screen.getByText(/Vietnam Tech Corp/i)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /Hoàn thiện hồ sơ doanh nghiệp/i })).toHaveAttribute('href', '/onboarding')
       expect(screen.getByText(/Quay về trang Đăng nhập/i)).toBeInTheDocument()
     })
   })

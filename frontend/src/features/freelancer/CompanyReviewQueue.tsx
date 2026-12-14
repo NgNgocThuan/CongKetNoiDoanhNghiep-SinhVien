@@ -8,7 +8,18 @@ import { errorText } from './messages'
 
 interface Review {
   applicant_email?: string
-  authority_data?: { applicant_name?: string; applicant_position?: string; applicant_phone?: string; applicant_capacity?: string; authority_file_id?: number }
+  authority_data?: {
+    applicant_name?: string
+    applicant_position?: string
+    applicant_phone?: string
+    applicant_capacity?: string
+    authority_file_id?: number
+    bank_verification_status?: string
+    bank_order_code?: string
+    bank_counter_account_name?: string
+    bank_counter_account_number?: string
+    bank_verification_note?: string
+  }
   id: number
   company_name: string
   tax_code: string
@@ -75,6 +86,18 @@ function ReviewForm({ row, kind, onDone }: { row: Review; kind: 'business' | 'mo
     {kind === 'business' && <>
       <p>Người đăng ký: {row.authority_data?.applicant_name ?? 'Chưa bổ sung'} · {row.authority_data?.applicant_position} · {row.applicant_email} · {row.authority_data?.applicant_phone}</p>
       <p>Tư cách: {row.authority_data?.applicant_capacity === 'LEGAL_REPRESENTATIVE' ? 'Người đại diện pháp luật' : 'Người được ủy quyền tuyển dụng'}</p>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0' }}>
+        <span>Chuyển khoản 2.000đ payOS:</span>
+        <Badge value={row.authority_data?.bank_verification_status || 'CHUA_CHUYEN'} />
+        {row.authority_data?.bank_counter_account_name && (
+          <span>· Chủ TK gửi: <strong>{row.authority_data.bank_counter_account_name}</strong>{row.authority_data.bank_counter_account_number ? ` (${row.authority_data.bank_counter_account_number})` : ''}</span>
+        )}
+      </div>
+      {row.authority_data?.bank_verification_note && (
+        <Notice danger={row.authority_data.bank_verification_status === 'NAME_MISMATCH'}>
+          {row.authority_data.bank_verification_note}
+        </Notice>
+      )}
       <Notice>Chủ động tìm đầu mối từ nguồn độc lập. Không dùng riêng website, số điện thoại hoặc giấy tờ do người nộp tự khai để kết luận. Xác nhận cụ thể người mang tên/email trên có quyền tuyển dụng. Nếu chưa đủ căn cứ, chọn Yêu cầu bổ sung; không bắt doanh nghiệp ký MOU.</Notice>
       {row.authority_data?.authority_file_id && <button className="fl-button secondary" type="button" onClick={() => view.mutate(Number(row.authority_data!.authority_file_id))}>Xem bằng chứng quyền đại diện</button>}
     </>}

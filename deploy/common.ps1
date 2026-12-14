@@ -1,4 +1,4 @@
-﻿# Đường dẫn và hàm dùng chung cho các script server tự host trên Windows.
+# Đường dẫn và hàm dùng chung cho các script server tự host trên Windows.
 $ErrorActionPreference = 'Stop'
 
 $Root      = Split-Path $PSScriptRoot -Parent
@@ -25,9 +25,10 @@ function Find-Exe([string]$Name, [string[]]$Fallbacks) {
   throw "Không tìm thấy $Name. Cài bằng: winget install $Name"
 }
 
-$mariaDir = Get-ChildItem 'C:\Program Files' -Directory -Filter 'MariaDB*' -ErrorAction SilentlyContinue |
-  Sort-Object Name -Descending | Select-Object -First 1
-if (-not $mariaDir) { throw 'Chưa cài MariaDB. Chạy: winget install MariaDB.Server' }
+$mariaDir = @('C:\Program Files', 'B:\tools') | ForEach-Object {
+  Get-ChildItem $_ -Directory -Filter 'MariaDB*' -ErrorAction SilentlyContinue
+} | Sort-Object Name -Descending | Select-Object -First 1
+if (-not $mariaDir) { throw 'Chưa cài MariaDB. Chạy: winget install MariaDB.Server hoặc giải nén vào B:\tools' }
 $MariaBin   = Join-Path $mariaDir.FullName 'bin'
 $Mariadbd   = Join-Path $MariaBin 'mariadbd.exe'
 $MariaCli   = Join-Path $MariaBin 'mariadb.exe'
@@ -35,7 +36,7 @@ $MariaAdmin = Join-Path $MariaBin 'mariadb-admin.exe'
 $MariaDump  = Join-Path $MariaBin 'mariadb-dump.exe'
 $MariaInit  = Join-Path $MariaBin 'mariadb-install-db.exe'
 $Caddy       = Find-Exe 'caddy' @("$env:LOCALAPPDATA\Microsoft\WinGet\Links\caddy.exe")
-$Cloudflared = Find-Exe 'cloudflared' @('C:\Program Files (x86)\cloudflared\cloudflared.exe', 'C:\Program Files\cloudflared\cloudflared.exe')
+$Cloudflared = Find-Exe 'cloudflared' @('B:\tools\cloudflared.exe', 'C:\Program Files (x86)\cloudflared\cloudflared.exe', 'C:\Program Files\cloudflared\cloudflared.exe')
 
 function Read-ServerEnv {
   if (-not (Test-Path $EnvFile)) { throw "Chưa có $EnvFile. Chạy deploy\setup-server.ps1 trước." }
@@ -51,7 +52,8 @@ function Set-ProcessEnv($h) {
 }
 
 function Test-Port([int]$Port) {
-  [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+  $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+  return [bool]($listeners | Where-Object { $_.Port -eq $Port })
 }
 
 function Wait-Port([int]$Port, [int]$Seconds, [string]$What) {

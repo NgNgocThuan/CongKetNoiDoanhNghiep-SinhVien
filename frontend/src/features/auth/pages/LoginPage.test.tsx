@@ -148,7 +148,8 @@ describe('LoginPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('PENDING_APPROVAL')).toBeInTheDocument()
-      expect(screen.getByText(/Tài khoản doanh nghiệp đang chờ nhà trường phê duyệt/i)).toBeInTheDocument()
+      expect(screen.getByText(/Tài khoản doanh nghiệp đang chờ hoàn thiện xác minh và phê duyệt/i)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Hoàn thiện hồ sơ doanh nghiệp →' })).toHaveAttribute('href', '/onboarding')
     })
   })
 

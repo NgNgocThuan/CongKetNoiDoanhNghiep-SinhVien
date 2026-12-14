@@ -222,7 +222,15 @@ export default function LoginPage() {
                           PENDING_APPROVAL
                         </span>
                       </div>
-                      Tài khoản doanh nghiệp đang chờ nhà trường phê duyệt. Quý đối tác vui lòng kiểm tra email hoặc liên hệ Ban Hợp tác Doanh nghiệp để hoàn tất xác thực MOU.
+                      <p className="m-0 mb-2.5">
+                        Tài khoản doanh nghiệp đang chờ hoàn thiện xác minh và phê duyệt. Vui lòng tiếp tục hoàn thiện hồ sơ pháp nhân và xác thực thanh toán 2.000đ.
+                      </p>
+                      <Link
+                        to="/onboarding"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white font-semibold text-xs transition-colors"
+                      >
+                        Hoàn thiện hồ sơ doanh nghiệp →
+                      </Link>
                     </div>
                   </div>
                 ) : banner.code === 'ACCOUNT_LOCKED' || banner.code === 'LOCKED' ? (

@@ -23,6 +23,9 @@ import {
 } from 'lucide-react'
 import { authApi } from '../api/auth.api'
 import { toApiError } from '@/lib/api-error'
+import { publicHttp } from '@/lib/http'
+import { unwrap } from '@/features/freelancer/api'
+import { CompanyVerificationFlow } from '@/features/freelancer/CompanyVerificationFlow'
 import { RegistrationConsent, TERMS_VERSION, RegisterTermsModal } from '@/features/freelancer/RegisterTermsModal'
 
 const schema = z.object({
@@ -43,6 +46,7 @@ export default function RegisterCompanyPage() {
   const [privacyOpen, setPrivacyOpen] = useState(false)
   const [policyTab, setPolicyTab] = useState<'terms' | 'privacy'>('privacy')
   const [done, setDone] = useState(false)
+  const [onboardingToken, setOnboardingToken] = useState('')
   const [registeredEmail, setRegisteredEmail] = useState('')
   const [registeredCompanyName, setRegisteredCompanyName] = useState('')
   const [error, setError] = useState('')
@@ -86,6 +90,14 @@ export default function RegisterCompanyPage() {
       })
       setRegisteredEmail(values.email)
       setRegisteredCompanyName(values.company_name)
+      try {
+        const tokenRes = unwrap((await publicHttp.post('/auth/onboarding-token', { email: values.email, password: values.password })).data)
+        if (tokenRes?.access_token) {
+          setOnboardingToken(String(tokenRes.access_token))
+        }
+      } catch {
+        // Fallback: hiển thị màn hình hướng dẫn vào /onboarding
+      }
       setDone(true)
     } catch (err: unknown) {
       setError(toApiError(err).message)
@@ -128,9 +140,37 @@ export default function RegisterCompanyPage() {
 
       {/* NỘI DUNG CHÍNH */}
       <main className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
-        {done ? (
+        {done && onboardingToken ? (
           /* ============================================================ */
-          /* MÀN HÌNH SAU KHI GỬI THÀNH CÔNG: CHỜ DUYỆT (PENDING_APPROVAL) */
+          /* BƯỚC 2 & 3 LIỀN MẠCH: XÁC MINH EMAIL + HỒ SƠ + PAYOS 2.000Đ  */
+          /* ============================================================ */
+          <div className="max-w-4xl mx-auto my-4 space-y-6">
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 mb-2">
+                    ✓ Bước 1: Đã tạo tài khoản ({registeredCompanyName})
+                  </span>
+                  <h1 className="text-xl sm:text-2xl font-extrabold text-[#131B2E] m-0">
+                    Tiếp tục hoàn thiện hồ sơ doanh nghiệp
+                  </h1>
+                  <p className="text-xs text-[#444653] mt-1 mb-0">
+                    Thực hiện lần lượt Bước 2 (Xác minh Email OTP &amp; GPKD) và Bước 3 (Chuyển khoản 2.000đ qua payOS) ngay tại đây.
+                  </p>
+                </div>
+                <Link
+                  to="/login"
+                  className="text-xs font-semibold text-[#00288E] hover:underline"
+                >
+                  Lưu &amp; quay lại Đăng nhập
+                </Link>
+              </div>
+              <CompanyVerificationFlow token={onboardingToken} />
+            </div>
+          </div>
+        ) : done ? (
+          /* ============================================================ */
+          /* FALLBACK KHI KHÔNG TỰ MỞ ĐƯỢC PHIÊN ONBOARDING              */
           /* ============================================================ */
           <div className="max-w-2xl mx-auto my-8 animate-in fade-in zoom-in-95 duration-200">
             <div className="bg-white rounded-3xl border border-[#E2E8F0] p-8 sm:p-12 shadow-sm text-center">
@@ -144,15 +184,14 @@ export default function RegisterCompanyPage() {
               </div>
 
               <h1 className="text-2xl sm:text-3xl font-extrabold text-[#131B2E] tracking-tight m-0">
-                Hồ sơ đang chờ Nhà trường phê duyệt
+                Đã tạo tài khoản — Tiếp tục xác minh hồ sơ
               </h1>
 
               <p className="mt-3 text-sm text-[#444653] max-w-lg mx-auto leading-relaxed">
-                Hồ sơ đăng ký đối tác tuyển dụng của doanh nghiệp{' '}
-                <strong className="text-[#131B2E]">{registeredCompanyName}</strong> đã được tiếp nhận thành công vào hệ thống.
+                Tài khoản của doanh nghiệp{' '}
+                <strong className="text-[#131B2E]">{registeredCompanyName}</strong> đã được tạo. Vui lòng tiếp tục hoàn thiện Bước 2 (Email OTP &amp; GPKD) và Bước 3 (Chuyển khoản 2.000đ qua payOS).
               </p>
 
-              {/* Thông tin đối soát */}
               <div className="my-6 p-5 rounded-2xl bg-[#FAF8FF] border border-[#E2E8F0] text-left max-w-md mx-auto space-y-2.5 text-xs">
                 <div className="flex justify-between items-center py-1 border-b border-gray-200">
                   <span className="text-gray-500">Email quản trị:</span>
@@ -164,17 +203,16 @@ export default function RegisterCompanyPage() {
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 max-w-md mx-auto mb-8 text-xs text-amber-800 text-left flex items-start gap-3">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  Ban Hợp tác Doanh nghiệp sẽ tiến hành đối soát Mã số thuế và giấy phép thành lập trước khi kích hoạt quyền đăng tải tin tuyển dụng thực tập.
-                </span>
-              </div>
-
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                 <Link
+                  to="/onboarding"
+                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#006A63] hover:bg-[#00544E] text-white font-medium text-sm transition-all shadow-sm"
+                >
+                  Hoàn thiện hồ sơ doanh nghiệp →
+                </Link>
+                <Link
                   to="/login"
-                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00288E] hover:bg-[#001E6C] text-white font-medium text-sm transition-all shadow-sm"
+                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-white border border-[#E2E8F0] hover:bg-slate-50 text-[#131B2E] font-medium text-sm transition-all"
                 >
                   Quay về trang Đăng nhập
                 </Link>
@@ -522,32 +560,32 @@ export default function RegisterCompanyPage() {
 
                     <ol className="space-y-3.5 text-xs p-0 m-0 list-none">
                       <li className="flex items-start space-x-3">
-                        <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
-                          ✓
+                        <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5 ring-2 ring-emerald-300">
+                          1
                         </div>
                         <div>
-                          <span className="font-semibold text-[#131B2E]">Bước 1: Tiếp nhận biểu mẫu</span>
-                          <p className="text-[#444653] text-[11px] mt-0.5 mb-0">Hệ thống tạo mã định danh và lưu trữ hồ sơ doanh nghiệp.</p>
+                          <span className="font-semibold text-[#131B2E]">Bước 1: Tạo tài khoản doanh nghiệp</span>
+                          <p className="text-[#444653] text-[11px] mt-0.5 mb-0">Điền thông tin cơ bản và mã số thuế để khởi tạo tài khoản.</p>
                         </div>
                       </li>
 
                       <li className="flex items-start space-x-3">
-                        <div className="w-5 h-5 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5 ring-2 ring-amber-300">
+                        <div className="w-5 h-5 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
                           2
                         </div>
                         <div>
-                          <span className="font-semibold text-amber-900">Bước 2: Đối soát MST &amp; Pháp nhân (Đang chờ)</span>
-                          <p className="text-[#444653] text-[11px] mt-0.5 mb-0">Ban Hợp tác Doanh nghiệp tra cứu MST trên Cổng QG và kiểm tra tính hợp pháp.</p>
+                          <span className="font-semibold text-amber-900">Bước 2: Xác minh Email OTP &amp; Hồ sơ GPKD</span>
+                          <p className="text-[#444653] text-[11px] mt-0.5 mb-0">Xác thực hộp thư, tải lên GPKD và bằng chứng quyền đại diện.</p>
                         </div>
                       </li>
 
                       <li className="flex items-start space-x-3">
-                        <div className="w-5 h-5 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
+                        <div className="w-5 h-5 rounded-full bg-blue-100 text-[#00288E] flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
                           3
                         </div>
                         <div>
-                          <span className="font-semibold text-slate-500">Bước 3: Ký MOU để trở thành đối tác (tùy chọn)</span>
-                          <p className="text-slate-500 text-[11px] mt-0.5 mb-0">Dành cho doanh nghiệp muốn trở thành đối tác của Nhà trường. Không bắt buộc ký MOU để tuyển dụng; quyền đăng tin được mở sau khi hồ sơ doanh nghiệp và quyền đại diện được xác minh.</p>
+                          <span className="font-semibold text-[#00288E]">Bước 3: Chuyển khoản 2.000đ qua payOS</span>
+                          <p className="text-[#444653] text-[11px] mt-0.5 mb-0">Chuyển khoản 2.000đ từ tài khoản ngân hàng công ty để đối chiếu pháp nhân.</p>
                         </div>
                       </li>
                     </ol>

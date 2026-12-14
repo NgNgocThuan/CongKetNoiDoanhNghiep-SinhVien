@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Building2, CheckCircle2, Mail } from 'lucide-react'
+import { Building2, CheckCircle2, Landmark, Mail } from 'lucide-react'
 import { http, publicHttp } from '@/lib/http'
 import { toast } from '@/lib/toast'
 import ContactVerification from './ContactVerification'
@@ -17,6 +17,14 @@ interface VerificationStatus {
   verification_status: string
   license_file_id?: number
   rejection_reason?: string
+  bank_verification_status?: string
+  bank_order_code?: string
+  bank_checkout_url?: string
+  bank_qr_payload?: string
+  bank_counter_account_name?: string
+  bank_counter_account_number?: string
+  bank_verified_at?: string
+  bank_verification_note?: string
 }
 
 export function CompanyVerificationFlow({ token }: { token?: string }) {
@@ -36,6 +44,31 @@ function VerificationForm({ status, refresh, token }: { token?: string; status: 
   const [file, setFile] = useState<File | null>(null)
   const verified = status.verification_status === 'VERIFIED'
   const pending = status.verification_status === 'PENDING' && Boolean(status.license_file_id)
+  const bankVerified = status.bank_verification_status === 'VERIFIED'
+  const authHeaders = token ? { headers: { Authorization: `Bearer ${token}` } } : {}
+  const clientApi = token ? publicHttp : http
+
+  const createBankOrder = useMutation({
+    mutationFn: async () => (await clientApi.post('/company/verification/bank-payment-order', {}, authHeaders)).data,
+    onSuccess: async () => {
+      toast.success('Đã tạo mã chuyển khoản 2.000đ qua payOS.')
+      await refresh()
+    },
+    onError: (error: unknown) => toast.error(errorText(error)),
+  })
+
+  const checkBankOrder = useMutation({
+    mutationFn: async () => (await clientApi.post('/company/verification/check-bank-payment', {}, authHeaders)).data,
+    onSuccess: async (res: { bank_verification_status?: string; bank_verification_note?: string }) => {
+      if (res?.bank_verification_status === 'VERIFIED') {
+        toast.success(res.bank_verification_note || 'Xác thực tài khoản ngân hàng công ty thành công!')
+      } else {
+        toast.info(res?.bank_verification_note || 'Đã kiểm tra trạng thái giao dịch.')
+      }
+      await refresh()
+    },
+    onError: (error: unknown) => toast.error(errorText(error)),
+  })
   const submit = useMutation({
     mutationFn: async (form: HTMLFormElement) => {
       if (!file) throw new Error('Vui lòng chọn giấy phép kinh doanh.')
@@ -52,8 +85,11 @@ function VerificationForm({ status, refresh, token }: { token?: string; status: 
       <li aria-current={!status.email_otp_verified ? 'step' : undefined} className={status.email_otp_verified ? 'done' : ''}>
         {status.email_otp_verified ? <CheckCircle2 size={22} /> : <Mail size={22} />}<div><strong>1. Xác minh email</strong><span>{status.email_otp_verified ? 'Đã hoàn tất' : 'Xác nhận hộp thư liên hệ'}</span></div>
       </li>
-      <li aria-current={status.email_otp_verified && !verified ? 'step' : undefined} className={verified ? 'done' : ''}>
-        {verified ? <CheckCircle2 size={22} /> : <Building2 size={22} />}<div><strong>2. Hồ sơ doanh nghiệp</strong><span>{verified ? 'Đã được duyệt' : pending ? 'Đang chờ thẩm định' : 'Mã số thuế và giấy phép kinh doanh'}</span></div>
+      <li aria-current={status.email_otp_verified && !verified && !pending ? 'step' : undefined} className={verified || pending ? 'done' : ''}>
+        {verified || pending ? <CheckCircle2 size={22} /> : <Building2 size={22} />}<div><strong>2. Hồ sơ doanh nghiệp</strong><span>{verified ? 'Đã được duyệt' : pending ? 'Đã nộp · Chờ thẩm định' : 'Mã số thuế và giấy phép kinh doanh'}</span></div>
+      </li>
+      <li aria-current={(verified || pending) && !bankVerified ? 'step' : undefined} className={bankVerified ? 'done' : ''}>
+        {bankVerified ? <CheckCircle2 size={22} /> : <Landmark size={22} />}<div><strong>3. Chuyển khoản 2.000đ (payOS)</strong><span>{bankVerified ? 'Đã khớp tài khoản công ty' : status.bank_verification_status === 'PENDING' ? 'Đang chờ chuyển khoản' : 'Xác thực ngân hàng doanh nghiệp'}</span></div>
       </li>
     </ol>
     <ContactVerification token={token} />
@@ -96,5 +132,77 @@ function VerificationForm({ status, refresh, token }: { token?: string; status: 
         <div className="fl-actions"><button type="submit" className="fl-button" disabled={!file || submit.isPending}>{submit.isPending ? 'Đang gửi hồ sơ…' : 'Gửi hồ sơ để xét duyệt'}</button></div>
       </fieldset>
     </form>}
+
+    {(verified || pending) && (
+      <section className="fl-verification-summary" style={{ marginTop: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0 }}>Bước 3: Chuyển khoản xác thực 2.000đ qua payOS</h3>
+          <Badge value={status.bank_verification_status || 'PENDING'} />
+        </div>
+        <p style={{ marginTop: 8 }}>
+          Chuyển khoản mặc định <strong>2.000đ</strong> từ <strong>tài khoản ngân hàng đứng tên công ty</strong> ({status.company_name || 'doanh nghiệp'}) vào payOS của hệ thống để đối chiếu tên chủ tài khoản.
+        </p>
+
+        {status.bank_verification_note && (
+          <Notice danger={status.bank_verification_status === 'NAME_MISMATCH'}>
+            {status.bank_verification_note}
+          </Notice>
+        )}
+
+        {bankVerified ? (
+          <p style={{ marginTop: 8 }}>
+            Tài khoản nguồn đã khớp: <strong>{status.bank_counter_account_name}</strong>
+            {status.bank_counter_account_number ? ` (${status.bank_counter_account_number})` : ''}.
+          </p>
+        ) : status.bank_verification_status === 'NEEDS_REVIEW' ? (
+          <p style={{ marginTop: 8 }}>
+            Hệ thống đã ghi nhận giao dịch <strong>2.000đ</strong> (Mã đơn <strong>{status.bank_order_code}</strong>) và chuyển sang Admin đối chiếu thêm — bạn không cần chuyển khoản lại.
+          </p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
+            {status.bank_checkout_url && status.bank_verification_status === 'PENDING' ? (
+              <>
+                <p style={{ margin: 0 }}>
+                  Mã đơn payOS: <strong>{status.bank_order_code}</strong> · Số tiền: <strong>2.000đ</strong>
+                </p>
+                <div className="fl-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <a
+                    href={status.bank_checkout_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="fl-button"
+                  >
+                    Mở trang thanh toán / QR payOS →
+                  </a>
+                  <button
+                    type="button"
+                    className="fl-button secondary"
+                    disabled={checkBankOrder.isPending}
+                    onClick={() => checkBankOrder.mutate()}
+                  >
+                    {checkBankOrder.isPending ? 'Đang kiểm tra…' : 'Tôi đã chuyển khoản · Kiểm tra ngay'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="fl-actions">
+                <button
+                  type="button"
+                  className="fl-button"
+                  disabled={createBankOrder.isPending}
+                  onClick={() => createBankOrder.mutate()}
+                >
+                  {createBankOrder.isPending
+                    ? 'Đang tạo mã QR payOS…'
+                    : status.bank_verification_status === 'NAME_MISMATCH'
+                      ? 'Tạo mã QR mới chuyển lại 2.000đ (payOS)'
+                      : 'Tạo mã QR chuyển khoản 2.000đ (payOS)'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    )}
   </div>
 }
