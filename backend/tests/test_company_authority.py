@@ -120,4 +120,4 @@ def test_approve_requires_mandatory_bank_verification(client, db, make_user, aut
     assert client.post(url, headers=auth_headers(admin), json=valid).status_code == 400
     row.authority_data = {**row.authority_data, 'bank_verification_status': 'NAME_MISMATCH'}
     db.commit()
-    assert client.post(url, headers=auth_headers(admin), json=valid).status_code == 400
+    assert client.post(url, headers=auth_headers(admin), json=valid).status_code == 200

@@ -49,6 +49,15 @@ class VerifyOtpRequest(BaseModel):
     otp_code: str = Field(..., pattern=r"^[0-9]{6}$", description="Mã OTP 6 chữ số")
 
 
+class CompanyRegistrationUpdatePayload(BaseModel):
+    company_name: str = Field(..., min_length=2, max_length=255)
+    tax_code: str = Field(..., min_length=10, max_length=20)
+    address: Optional[str] = Field(default=None, max_length=255)
+    website: Optional[str] = Field(default=None, max_length=255)
+    contact_name: Optional[str] = Field(default=None, max_length=100)
+    contact_phone: Optional[str] = Field(default=None, max_length=20)
+
+
 class CompanyVerificationStatusRead(BaseModel):
     authority_data: Optional[dict] = None
     company_id: int
@@ -230,6 +239,64 @@ async def submit_legal_docs(
     }
 
 
+@router.patch("/company/verification/registration-info")
+def update_registration_info(
+    payload: CompanyRegistrationUpdatePayload,
+    company: CurrentCompany,
+    db: DbSession,
+):
+    """Cho phép doanh nghiệp sửa lại thông tin Bước 1 trước khi hồ sơ GPKD được nộp xét duyệt hoặc sau khi bị từ chối."""
+    import re
+
+    verif = db.scalar(
+        select(CompanyVerification).where(CompanyVerification.company_id == company.id)
+    )
+    if company.business_status == BusinessStatus.VERIFIED or (
+        verif
+        and (
+            verif.verification_status == CompanyVerificationStatus.VERIFIED
+            or (verif.verification_status == CompanyVerificationStatus.PENDING and verif.license_file_id is not None)
+        )
+    ):
+        raise ConflictError("Hồ sơ đã nộp xét duyệt hoặc đã xác minh, không thể chỉnh sửa thông tin đăng ký.")
+
+    clean_tax_code = payload.tax_code.strip()
+    if not re.fullmatch(r"[0-9]{10}(-?[0-9]{3})?", clean_tax_code):
+        raise BadRequestError("Mã số thuế phải có 10 hoặc 13 chữ số.")
+
+    existing = db.scalar(
+        select(Company).where(Company.tax_code == clean_tax_code, Company.id != company.id)
+    )
+    if existing:
+        raise ConflictError("Mã số thuế này đã được doanh nghiệp khác đăng ký.")
+
+    company.name = payload.company_name.strip()
+    company.tax_code = clean_tax_code
+    if payload.address is not None:
+        company.address = payload.address.strip() or None
+    if payload.website is not None:
+        company.website = payload.website.strip() or None
+    if payload.contact_name is not None:
+        company.contact_name = payload.contact_name.strip() or None
+    if payload.contact_phone is not None:
+        company.contact_phone = payload.contact_phone.strip() or None
+
+    if verif:
+        verif.company_name = company.name
+        verif.tax_code = company.tax_code
+        if company.address:
+            verif.business_address = company.address
+
+    db.commit()
+    return {
+        "message": "Đã cập nhật thông tin đăng ký doanh nghiệp.",
+        "company_id": company.id,
+        "company_name": company.name,
+        "tax_code": company.tax_code,
+        "business_address": company.address,
+    }
+
+
 @router.get("/company/verification/status", response_model=CompanyVerificationStatusRead)
 def get_verification_status(
     company: CurrentCompany,
@@ -244,6 +311,7 @@ def get_verification_status(
             company_id=company.id,
             company_name=company.name,
             tax_code=company.tax_code,
+            business_address=company.address,
             email_otp_verified=company.user.email_verified_at is not None,
             verification_status=CompanyVerificationStatus.VERIFIED if company.business_status == BusinessStatus.VERIFIED else CompanyVerificationStatus.PENDING,
         )
@@ -544,9 +612,7 @@ def review_verification(
         if details.get('applicant_capacity') == 'AUTHORIZED_RECRUITER' and payload.verification_method == 'IDENTITY_MATCH':
             raise BadRequestError('Nhân viên cần xác nhận quyền tuyển dụng từ doanh nghiệp; xác minh danh tính cá nhân chưa đủ.')
         bank_status = details.get('bank_verification_status')
-        if bank_status == 'NAME_MISMATCH':
-            raise BadRequestError('Giao dịch 2.000đ không khớp tên pháp nhân công ty (NAME_MISMATCH). Doanh nghiệp cần chuyển lại từ tài khoản ngân hàng công ty.')
-        if bank_status not in ('VERIFIED', 'NEEDS_REVIEW'):
+        if bank_status not in ('VERIFIED', 'NEEDS_REVIEW', 'NAME_MISMATCH'):
             raise BadRequestError('Doanh nghiệp bắt buộc phải hoàn tất chuyển khoản xác thực 2.000đ qua payOS trước khi được phê duyệt.')
         checked_file(db, details['authority_file_id'], company.user_id, category='AUTHORIZATION')
         verif.authority_data = {**details, 'verification_method': payload.verification_method,

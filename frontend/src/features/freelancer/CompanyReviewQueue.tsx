@@ -61,7 +61,7 @@ function ReviewForm({ row, kind, onDone }: { row: Review; kind: 'business' | 'mo
   const [decision, setDecision] = useState('APPROVE')
   const fileId = row.license_file_id ?? row.document_file_id
   const bankStatus = row.authority_data?.bank_verification_status
-  const bankOk = bankStatus === 'VERIFIED' || bankStatus === 'NEEDS_REVIEW'
+  const bankOk = bankStatus === 'VERIFIED' || bankStatus === 'NEEDS_REVIEW' || bankStatus === 'NAME_MISMATCH'
   const view = useMutation({
     mutationFn: async (id: number = Number(fileId)) => {
       const res = await http.get(`/files/${id}/download`, { responseType: 'blob' })
@@ -120,11 +120,14 @@ function ReviewForm({ row, kind, onDone }: { row: Review; kind: 'business' | 'mo
           <label>Thông tin xác nhận<input name="confirmation_reference" required maxLength={1000} placeholder="Đầu mối, thời điểm, mã tham chiếu hoặc biên bản xác nhận" /></label>
           <small>Đây là bằng chứng thẩm định, không phải lý do phê duyệt. Không ghi số CCCD đầy đủ hoặc dữ liệu nhạy cảm không cần thiết.</small>
         </>}
+        {decision === 'APPROVE' && kind === 'business' && bankStatus === 'NAME_MISMATCH' && (
+          <Notice danger>
+            Cảnh báo: Giao dịch 2.000đ không khớp tên pháp nhân công ty (NAME_MISMATCH). Admin vẫn có thể phê duyệt để demo hoặc chọn Yêu cầu bổ sung / Từ chối.
+          </Notice>
+        )}
         {decision === 'APPROVE' && kind === 'business' && !bankOk && (
           <Notice danger>
-            {bankStatus === 'NAME_MISMATCH'
-              ? 'Không thể phê duyệt: Giao dịch 2.000đ không khớp tên pháp nhân công ty (NAME_MISMATCH). Hãy chọn Yêu cầu bổ sung hoặc Từ chối.'
-              : 'Không thể phê duyệt: Doanh nghiệp chưa hoàn tất bước chuyển khoản xác thực 2.000đ qua payOS.'}
+            Không thể phê duyệt: Doanh nghiệp chưa hoàn tất bước chuyển khoản xác thực 2.000đ qua payOS.
           </Notice>
         )}
         {review.isError && <Notice danger>{errorText(review.error)}</Notice>}

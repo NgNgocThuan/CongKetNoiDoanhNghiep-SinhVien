@@ -32,7 +32,10 @@ const schema = z.object({
   email: z.string().trim().email('Vui lòng nhập địa chỉ email hợp lệ.'),
   password: z.string().min(8, 'Mật khẩu khởi tạo cần tối thiểu 8 ký tự.').max(128),
   company_name: z.string().trim().min(1, 'Vui lòng nhập tên công ty đầy đủ theo ĐKKD.').max(255),
-  tax_code: z.string().trim().min(1, 'Vui lòng nhập mã số thuế doanh nghiệp.').max(20),
+  tax_code: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{10}(-?[0-9]{3})?$/, 'Mã số thuế phải gồm 10 chữ số hoặc 13 chữ số chi nhánh (VD: 0101248141).'),
   website: z.string().trim().url('Website phải là URL hợp lệ (ví dụ: https://company.com)').optional().or(z.literal('')),
   address: z.string().trim().max(255).optional().or(z.literal('')),
   contact_name: z.string().trim().max(100).optional().or(z.literal('')),
@@ -51,12 +54,15 @@ export default function RegisterCompanyPage() {
   const [registeredCompanyName, setRegisteredCompanyName] = useState('')
   const [error, setError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [profileRevision, setProfileRevision] = useState(0)
 
   const {
     register,
     handleSubmit,
     watch,
     setValue,
+    getValues,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<FormFields>({
     resolver: zodResolver(schema),
@@ -76,6 +82,24 @@ export default function RegisterCompanyPage() {
   const onSubmit = async (values: FormFields) => {
     setError('')
     try {
+      if (onboardingToken) {
+        await publicHttp.patch(
+          '/company/verification/registration-info',
+          {
+            company_name: values.company_name,
+            tax_code: values.tax_code,
+            address: values.address || null,
+            website: values.website || null,
+            contact_name: values.contact_name || null,
+            contact_phone: values.contact_phone || null,
+          },
+          { headers: { Authorization: `Bearer ${onboardingToken}` } },
+        )
+        setRegisteredCompanyName(values.company_name)
+        setProfileRevision(prev => prev + 1)
+        setDone(true)
+        return
+      }
       await authApi.registerCompany({
         terms_acceptance: { accepted: values.terms, version: TERMS_VERSION },
         email: values.email,
@@ -140,11 +164,11 @@ export default function RegisterCompanyPage() {
 
       {/* NỘI DUNG CHÍNH */}
       <main className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
-        {done && onboardingToken ? (
+        {onboardingToken && (
           /* ============================================================ */
-          /* BƯỚC 2 & 3 LIỀN MẠCH: XÁC MINH EMAIL + HỒ SƠ + PAYOS 2.000Đ  */
+          /* BƯỚC 2 & 3 LIỀN MẠCH: GIỮ NGUYÊN STATE KHI QUAY LẠI BƯỚC 1   */
           /* ============================================================ */
-          <div className="max-w-4xl mx-auto my-4 space-y-6">
+          <div className={done ? 'max-w-4xl mx-auto my-4 space-y-6' : 'hidden'}>
             <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
@@ -158,17 +182,31 @@ export default function RegisterCompanyPage() {
                     Thực hiện lần lượt Bước 2 (Xác minh Email OTP &amp; GPKD) và Bước 3 (Chuyển khoản 2.000đ qua payOS) ngay tại đây.
                   </p>
                 </div>
-                <Link
-                  to="/login"
-                  className="text-xs font-semibold text-[#00288E] hover:underline"
-                >
-                  Lưu &amp; quay lại Đăng nhập
-                </Link>
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      reset(getValues())
+                      setDone(false)
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#006A63] hover:text-[#00544E] bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-full border border-teal-200 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Quay lại Bước 1 sửa thông tin
+                  </button>
+                  <Link
+                    to="/login"
+                    className="text-xs font-semibold text-[#00288E] hover:underline"
+                  >
+                    Lưu &amp; quay lại Đăng nhập
+                  </Link>
+                </div>
               </div>
-              <CompanyVerificationFlow token={onboardingToken} />
+              <CompanyVerificationFlow token={onboardingToken} revision={profileRevision} />
             </div>
           </div>
-        ) : done ? (
+        )}
+        {done && onboardingToken ? null : done ? (
           /* ============================================================ */
           /* FALLBACK KHI KHÔNG TỰ MỞ ĐƯỢC PHIÊN ONBOARDING              */
           /* ============================================================ */
@@ -242,6 +280,21 @@ export default function RegisterCompanyPage() {
             </div>
 
             {/* Error Banner nếu API trả lỗi */}
+            {onboardingToken && (
+              <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-[#00288E] flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  Đang chỉnh sửa thông tin Bước 1 cho tài khoản <strong>{registeredEmail}</strong> (email &amp; mật khẩu giữ nguyên).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDone(true)}
+                  className="inline-flex items-center gap-1 font-semibold text-[#00288E] bg-white border border-blue-200 px-3 py-1.5 rounded-full hover:bg-blue-100 cursor-pointer"
+                >
+                  Quay lại Bước 2 &amp; 3
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             {error && (
               <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start space-x-3">
                 <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
@@ -283,10 +336,11 @@ export default function RegisterCompanyPage() {
                             id="company-email"
                             type="email"
                             autoComplete="username"
+                            readOnly={Boolean(onboardingToken)}
                             placeholder="hr@domain-company.com"
-                            className={`w-full pl-10 pr-3.5 py-2.5 bg-white border ${
+                            className={`w-full pl-10 pr-3.5 py-2.5 ${onboardingToken ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white text-[#131B2E]'} border ${
                               errors.email ? 'border-rose-400 bg-rose-50/20' : 'border-[#E2E8F0]'
-                            } rounded-xl text-sm text-[#131B2E] focus:outline-none focus:ring-2 focus:ring-[#006A63]/20 focus:border-[#006A63] transition-all`}
+                            } rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#006A63]/20 focus:border-[#006A63] transition-all`}
                             {...register('email')}
                           />
                         </div>
@@ -313,10 +367,11 @@ export default function RegisterCompanyPage() {
                             id="company-password"
                             type={showPassword ? 'text' : 'password'}
                             autoComplete="new-password"
+                            readOnly={Boolean(onboardingToken)}
                             placeholder="Nhập mật khẩu an toàn"
-                            className={`w-full pl-10 pr-10 py-2.5 bg-white border ${
+                            className={`w-full pl-10 pr-10 py-2.5 ${onboardingToken ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white text-[#131B2E]'} border ${
                               errors.password ? 'border-rose-400 bg-rose-50/20' : 'border-[#E2E8F0]'
-                            } rounded-xl text-sm text-[#131B2E] focus:outline-none focus:ring-2 focus:ring-[#006A63]/20 focus:border-[#006A63] transition-all`}
+                            } rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#006A63]/20 focus:border-[#006A63] transition-all`}
                             {...register('password')}
                           />
                           <button
@@ -516,7 +571,11 @@ export default function RegisterCompanyPage() {
                       disabled={isSubmitting || !watch('terms')}
                       className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#006A63] hover:bg-[#00544E] disabled:opacity-50 text-white font-medium text-sm transition-all duration-150 shadow-md hover:shadow-lg flex items-center justify-center space-x-2.5 border-0 cursor-pointer"
                     >
-                      <span>{isSubmitting ? 'Đang gửi hồ sơ…' : 'Gửi hồ sơ đăng ký'}</span>
+                      <span>
+                        {onboardingToken
+                          ? (isSubmitting ? 'Đang lưu thay đổi…' : 'Lưu & Tiếp tục Bước 2 & 3')
+                          : (isSubmitting ? 'Đang gửi hồ sơ…' : 'Gửi hồ sơ đăng ký')}
+                      </span>
                       {!isSubmitting && <ArrowRight className="w-4 h-4" />}
                     </button>
                   </div>
